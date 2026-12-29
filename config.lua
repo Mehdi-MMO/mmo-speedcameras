@@ -14,7 +14,6 @@ Config.SendEmail = true
 Config.useCameraSound = true
 Config.useFlashingScreen = true
 Config.useBlips = true
-Config.alertSpeed = 150 -- (1-1000 MPH)
 
 -- The speeding ticket price range
 -- 45, 55, 70

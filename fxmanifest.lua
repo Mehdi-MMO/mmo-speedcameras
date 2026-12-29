@@ -9,7 +9,7 @@ version "1.5.3"
 
 -- Discord http://discord.gg/FqQFzndxZ4
 
-shared_scripts {'config.lua'}
+shared_scripts {'config.lua', 'shared/zones.lua'}
 
 server_scripts {'server/*.lua'}
 
@@ -17,4 +17,4 @@ client_scripts {'client/*.lua'}
 
 ui_page('html/index.html')
 
-files {'html/*.html'}
+files {'html/*.html', 'soundy.ogg'}

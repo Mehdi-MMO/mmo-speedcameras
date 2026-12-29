@@ -1,18 +1,7 @@
 -- Discord http://discord.gg/FqQFzndxZ4
-if Config.useNDCore then
-    NDCore = exports["ND_Core"]:GetCoreObject()
-else
-    QBCore = exports['qb-core']:GetCoreObject()
-end
-
-local hasBeenCaught = false
-local finalBillingPrice = 0;
-
-function hintToDisplay(text)
-    SetTextComponentFormat("STRING")
-    AddTextComponentString(text)
-    DisplayHelpTextFromStringLabel(0, 0, 1, -1)
-end
+local catchDistance = 20.0
+local nearDistance = 150.0
+local mphMultiplier = 2.236936
 
 CreateThread(function()
     if not Config.useBlips then
@@ -26,129 +15,72 @@ CreateThread(function()
         SetBlipColour(info.blip, info.colour)
         SetBlipAsShortRange(info.blip, true)
         BeginTextCommandSetBlipName("STRING")
-        AddTextComponentString(info.title)
+        AddTextComponentSubstringPlayerName(info.title)
         EndTextCommandSetBlipName(info.blip)
     end
 end)
 
-local function caughtCheck(finalBillingPrice, street1name, street2name, SpeedMPH)
-    if Config.useFlashingScreen then
-        TriggerServerEvent('mmo-speedcameras:openGUI')
-        Citizen.Wait(600)
-        TriggerServerEvent('mmo-speedcameras:closeGUI')
-    end
+local function checkCameras(ped, vehicle)
+    local playerPos = GetEntityCoords(ped)
+    local speed = GetEntitySpeed(vehicle) * mphMultiplier
+    local wait = 500
 
-    if Config.useCameraSound then
-        TriggerServerEvent("InteractSound_SV:PlayOnSource", "soundy", 0.5)
-    end
+    for zoneIndex, zone in ipairs(Zones) do
+        for cameraIndex, camera in ipairs(zone.cameras) do
+            local distance = #(playerPos - vector3(camera.x, camera.y, camera.z))
 
-    if alertPolice and SpeedMPH > Config.alertSpeed then
-        local x, y, z = table.unpack(GetEntityCoords(PlayerPedId(), false))
-    end
+            if distance <= catchDistance and speed > zone.limit then
+                TriggerServerEvent('mmo-speedcameras:PayBill', zoneIndex, cameraIndex, speed)
+                return 5000
+            end
 
-    if Config.useBilling == 0 then
-        finalBillingPrice = 0
-    end
-    TriggerServerEvent('mmo-speedcameras:PayBill', finalBillingPrice, street1name, street2name, math.floor(SpeedMPH))
-end
-
-local function caughtPayIt(playerPed, playerCar, veh, SpeedMPH, playerPos, maxSpeed)
-    if SpeedMPH <= maxSpeed or hasBeenCaught then
-        return
-    end
-
-    local driverPed = GetPedInVehicleSeat(playerCar, -1)
-    if playerPed ~= driverPed then
-        return
-    end
-
-    hasBeenCaught = true
-    local plate = QBCore.Functions.GetPlate(veh)
-
-    if Config.useNDCore then
-        plate = GetVehicleNumberPlateText(veh)
-    end
-
-    local street1, street2 = GetStreetNameAtCoord(playerPos.x, playerPos.y, playerPos.z)
-    local street1name = GetStreetNameFromHashKey(street1)
-    local street2name = GetStreetNameFromHashKey(street2)
-
-    local speedDelta = SpeedMPH - maxSpeed
-    local baseFine = Config.defaultPrice[2]
-
-    local additionalFine = 0
-    for i = 1, #Config.extraZonePrice do
-        if speedDelta >= Config.extraZonePrice[i] then
-            additionalFine = Config.extraZonePrice[i]
-        end
-    end
-
-    local finalBillingPrice = baseFine + additionalFine
-
-    if Config.useNDCore then
-        local playerData = NDCore.Functions.GetSelectedCharacter()
-        if not Config.byPassedJobs[playerData.job] then
-            if Config.useBilling then
-                caughtCheck(finalBillingPrice, street1name, street2name, SpeedMPH)
-            else
-                caughtCheck(finalBillingPrice, street1name, street2name, SpeedMPH)
+            if distance <= nearDistance then
+                wait = 50
             end
         end
-    else
-        QBCore.Functions.GetPlayerData(function(playerData)
-            if not Config.byPassedJobs[playerData.job.name] then
-                if Config.useBilling then
-                    caughtCheck(finalBillingPrice, street1name, street2name, SpeedMPH)
-                else
-                    caughtCheck(finalBillingPrice, street1name, street2name, SpeedMPH)
-                end
-            end
-        end)
     end
 
+    return wait
 end
 
--- Define a function to handle speed cameras for a given zone and maximum speed
-local function handleSpeedCameraZone(zone, maxSpeed)
-    local playerPed = PlayerPedId()
-    local playerPos = GetEntityCoords(playerPed)
-    for k, cameraPos in pairs(zone) do
-        local distanceToZone = Vdist(playerPos.x, playerPos.y, playerPos.z, cameraPos.x, cameraPos.y, cameraPos.z)
-        if distanceToZone <= 20.0 then
-            caughtPayIt(playerPed, GetVehiclePedIsIn(playerPed), GetVehiclePedIsIn(playerPed),
-                GetEntitySpeed(playerPed) * 2.2369, playerPos, maxSpeed)
-            Wait(5000)
-            hasBeenCaught = false
-        end
-    end
-end
-
--- Main loop
 CreateThread(function()
     while true do
-        Wait(10)
-        handleSpeedCameraZone(Config.Speedcamera45Zone, 46.0)
-        handleSpeedCameraZone(Config.Speedcamera55Zone, 56.0)
-        handleSpeedCameraZone(Config.Speedcamera70Zone, 71.0)
+        local ped = PlayerPedId()
+        local vehicle = GetVehiclePedIsIn(ped, false)
+
+        if vehicle ~= 0 and GetPedInVehicleSeat(vehicle, -1) == ped then
+            Wait(checkCameras(ped, vehicle))
+        else
+            Wait(500)
+        end
     end
 end)
 
-local cachedData = nil
+RegisterNetEvent('mmo-speedcameras:client:Caught', function()
+    SendNUIMessage({
+        type = 'caught',
+        flash = Config.useFlashingScreen,
+        sound = Config.useCameraSound
+    })
+end)
 
-RegisterNetEvent('mmo-speedcameras:client:SendBillEmail', function(amount, street1name, street2name, travelSpeed)
-    if not cachedData then
-        cachedData = QBCore.Functions.GetPlayerData().charinfo
+RegisterNetEvent('mmo-speedcameras:client:SendBillEmail', function(charinfo, travelSpeed, amount)
+    local playerPed = PlayerPedId()
+    local playerPos = GetEntityCoords(playerPed)
+    local street1, street2 = GetStreetNameAtCoord(playerPos.x, playerPos.y, playerPos.z)
+    local streetName = GetStreetNameFromHashKey(street1)
+    local plate = GetVehicleNumberPlateText(GetVehiclePedIsIn(playerPed, false))
+    local gender = charinfo.gender == 1 and "Mrs." or "Mr."
+
+    if street2 ~= 0 then
+        streetName = streetName .. " / " .. GetStreetNameFromHashKey(street2)
     end
 
-    local gender = cachedData.gender == 1 and "Mrs." or "Mr."
-    local speedType = "MPH"
-    local plate = GetVehicleNumberPlateText(GetVehiclePedIsIn(PlayerPedId(), false))
-
     local message = string.format(
-        "Dear %s %s,<br/><br/>Hereby, we inform you that you have received a speeding ticket on <strong>%s / %s</strong>.<br/><br/>Your driving speed was <strong>%d %s</strong><br/><br/>Vehicle license plate: <strong>%s</strong>",
-        gender, cachedData.lastname, street1name, street2name, travelSpeed, speedType, plate)
+        "Dear %s %s,<br/><br/>Hereby, we inform you that you have received a speeding ticket on <strong>%s</strong>.<br/><br/>Your driving speed was <strong>%d MPH</strong><br/><br/>Vehicle license plate: <strong>%s</strong>",
+        gender, charinfo.lastname, streetName, travelSpeed, plate)
 
-    if Config.useBilling then
+    if amount then
         message = message .. string.format("<br/><br/>Total fine: <strong>$%d</strong><br/>", amount)
     end
 
@@ -159,17 +91,4 @@ RegisterNetEvent('mmo-speedcameras:client:SendBillEmail', function(amount, stree
             message = message
         })
     end)
-end)
-
-RegisterNetEvent('mmo-speedcameras:openGUI', function()
-    SetNuiFocus(false, false)
-    SendNUIMessage({
-        type = 'openSpeedcamera'
-    })
-end)
-
-RegisterNetEvent('mmo-speedcameras:closeGUI', function()
-    SendNUIMessage({
-        type = 'closeSpeedcamera'
-    })
 end)
